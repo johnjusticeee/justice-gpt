@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: justice-gpt-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - key: MODEL_API_URL
+        sync: false
+      - key: MODEL_API_KEY
+        sync: false
+      - key: MODEL_NAME
+        sync: false
+      - key: EMBEDDING_API_URL
+        sync: false
+      - key: EMBEDDING_MODEL
+        sync: false
+      - key: CENSYS_PAT
+        sync: false
+      - key: GLOBAL_ASSET_PROVIDER
+        value: censys
+      - key: CHROMA_PATH
+        value: /app/data/chroma
+
+  - type: web
+    name: justice-gpt-ui
+    runtime: docker
+    dockerfilePath: ./frontend/Dockerfile
+    dockerContext: ./frontend
