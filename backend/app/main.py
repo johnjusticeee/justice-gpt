@@ -5,12 +5,13 @@ import time
 import ipaddress
 import asyncio
 import os
+import hmac
 from datetime import datetime
 from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import StreamingResponse, FileResponse
+from fastapi.responses import StreamingResponse, FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -43,6 +44,26 @@ app = FastAPI(
     description="A modular cybersecurity AI assistant with guarded analysis and retrieval.",
     version="0.3.0",
 )
+
+
+@app.middleware("http")
+async def require_api_token(request, call_next):
+    """Protect all API routes with a deployment secret; health stays public."""
+    if request.url.path.startswith("/api/"):
+        configured_token = os.getenv("JUSTICE_API_TOKEN", "")
+        supplied_token = request.headers.get("Authorization", "")
+        if not configured_token:
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "API access is not configured."},
+            )
+        expected = f"Bearer {configured_token}"
+        if not hmac.compare_digest(supplied_token, expected):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "A valid API access token is required."},
+            )
+    return await call_next(request)
 
 
 app.add_middleware(

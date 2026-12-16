@@ -17,6 +17,18 @@ const STORAGE_KEY = 'justice-gpt-conversations'
 const OLD_STORAGE_KEY = 'justice-gpt-messages'
 const GLOBAL_ASSETS_KEY = 'justice-gpt-global-assets'
 const API_BASE = import.meta.env.VITE_API_BASE || ''
+const API_TOKEN_KEY = 'justice-gpt-api-token'
+
+async function apiFetch(url, options = {}) {
+  let token = localStorage.getItem(API_TOKEN_KEY)
+  if (!token) {
+    token = window.prompt('Enter the JUSTICE-GPT API access token') || ''
+    if (token) localStorage.setItem(API_TOKEN_KEY, token)
+  }
+  const headers = new Headers(options.headers || {})
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  return fetch(url, { ...options, headers })
+}
 
 const formatApiDetail = detail => {
   if (typeof detail === 'string') return detail
@@ -490,7 +502,7 @@ function App() {
         throw new Error('Screenshot URL is outside the approved target scope.')
       }
 
-      const response = await fetch(`${API_BASE}/api/v1/bug-bounty/screenshot`, {
+      const response = await apiFetch(`${API_BASE}/api/v1/bug-bounty/screenshot`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -641,7 +653,7 @@ function App() {
         if (!asset.name || asset.source !== 'public_lookup') return asset
 
         try {
-          const response = await fetch(`${API_BASE}/api/v1/global/assets`, {
+          const response = await apiFetch(`${API_BASE}/api/v1/global/assets`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ target: asset.name, authorised: true }),
@@ -719,7 +731,7 @@ function App() {
     setKnowledgeError('')
 
     try {
-      const response = await fetch(`${API_BASE}/api/v1/knowledge/status`)
+      const response = await apiFetch(`${API_BASE}/api/v1/knowledge/status`)
 
       if (!response.ok) {
         throw new Error(`Knowledge status failed: HTTP ${response.status}`)
@@ -762,7 +774,7 @@ function App() {
     setTerminalHistory(prev => [...prev, { type: 'command', output: command }])
 
     try {
-      const response = await fetch(`${API_BASE}/api/v1/terminal/stream`, {
+      const response = await apiFetch(`${API_BASE}/api/v1/terminal/stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -833,7 +845,7 @@ function App() {
     setProviderMessage('')
 
     try {
-      const response = await fetch(`${API_BASE}/api/v1/settings/provider`, {
+      const response = await apiFetch(`${API_BASE}/api/v1/settings/provider`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -867,7 +879,7 @@ function App() {
     setGlobalSearchError('')
 
     try {
-      const response = await fetch(`${API_BASE}/api/v1/global/search`, {
+      const response = await apiFetch(`${API_BASE}/api/v1/global/search`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -911,7 +923,7 @@ function App() {
     setReconResult(null)
 
     try {
-      const response = await fetch(`${API_BASE}/api/v1/security/reconnaissance`, {
+      const response = await apiFetch(`${API_BASE}/api/v1/security/reconnaissance`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -941,7 +953,7 @@ function App() {
     setAnalysisResult(null)
 
     try {
-      const response = await fetch(`${API_BASE}/api/v1/security/vulnerability-analysis`, {
+      const response = await apiFetch(`${API_BASE}/api/v1/security/vulnerability-analysis`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1086,7 +1098,7 @@ function App() {
     setLoading(true)
 
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE}/api/v1/chat`,
         {
           method: 'POST',
@@ -1820,7 +1832,7 @@ function App() {
                     for (const target of targets) {
                       const normalized = target.toLowerCase()
                       try {
-                        const response = await fetch(`${API_BASE}/api/v1/bug-bounty/run`, {
+                        const response = await apiFetch(`${API_BASE}/api/v1/bug-bounty/run`, {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
                           body: JSON.stringify({

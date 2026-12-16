@@ -23,7 +23,13 @@ Open `http://localhost:5173`. The local API runs on `http://127.0.0.1:8001`.
 
 ## Configuration
 
-Copy `.env.example` to `.env`, then configure the model and embedding provider credentials.
+Copy `.env.example` to `.env`, then configure the model and embedding provider credentials. Set `JUSTICE_API_TOKEN` to a long random secret; the frontend asks for it on first API use and keeps it in browser storage. API routes return `503` until a token is configured.
+
+Generate a token in PowerShell with:
+
+```powershell
+[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))
+```
 
 The existing `.env` and ChromaDB files are ignored and are not rewritten by the application setup.
 
@@ -36,7 +42,7 @@ The existing `.env` and ChromaDB files are ignored and are not rewritten by the 
 - `POST /api/v1/security/vulnerability-analysis`
 - `POST /api/v1/terminal/execute`
 
-The security endpoints require explicit authorization confirmation in the request body.
+All `/api/` routes require `Authorization: Bearer <JUSTICE_API_TOKEN>`. The security endpoints also require explicit authorization confirmation in the request body.
 
 ## Docker
 
@@ -78,4 +84,4 @@ The Global Operations search displays provider-returned public hosts with locati
 
 ## Security boundary
 
-JUSTICE-GPT is intended for authorized cybersecurity work. Passive reconnaissance is limited to public targets and performs DNS resolution only. The dashboard terminal executes PowerShell commands locally, including metacharacters, pipes and system-changing commands, only after authorization confirmation. Run the backend and frontend only on a trusted local workstation and do not expose them to untrusted networks.
+JUSTICE-GPT is intended for authorized cybersecurity work. Passive reconnaissance is limited to public targets and performs DNS resolution only. The API token is an administrator credential: keep it private and share it only with trusted operators. The dashboard terminal accepts arbitrary PowerShell commands after API authentication and authorization confirmation; the hosted Linux image does not include PowerShell, so terminal commands are unavailable there. Set `JUSTICE_API_TOKEN` and the model credentials as private Render environment variables before deploying the blueprint.
