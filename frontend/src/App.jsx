@@ -16,7 +16,7 @@ import './App.css'
 const STORAGE_KEY = 'justice-gpt-conversations'
 const OLD_STORAGE_KEY = 'justice-gpt-messages'
 const GLOBAL_ASSETS_KEY = 'justice-gpt-global-assets'
-const API_BASE = ''
+const API_BASE = import.meta.env.VITE_API_BASE || ''
 
 const formatApiDetail = detail => {
   if (typeof detail === 'string') return detail
