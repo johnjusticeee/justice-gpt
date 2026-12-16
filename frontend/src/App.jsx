@@ -1,5 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
-import * as THREE from 'three'
+import { useState, useEffect } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
@@ -9,13 +8,12 @@ import {
   FileSearch, Globe, LayoutDashboard, Menu, MessageSquare,
   Plus, Search, Settings, Shield, ShieldAlert, ShieldCheck,
   Sparkles, Terminal, Zap, Database, Lock,
-  Clock, Server, PanelLeftClose, Trash2, Orbit, Radar, Crosshair, MapPin, Radio, Bug
+  Clock, Server, PanelLeftClose, Trash2, Radar, Crosshair, Bug
 } from 'lucide-react'
 import './App.css'
 
 const STORAGE_KEY = 'justice-gpt-conversations'
 const OLD_STORAGE_KEY = 'justice-gpt-messages'
-const GLOBAL_ASSETS_KEY = 'justice-gpt-global-assets'
 const API_BASE = import.meta.env.VITE_API_BASE || ''
 const API_TOKEN_KEY = 'justice-gpt-api-token'
 
@@ -123,7 +121,6 @@ const navigation = [
       { id: 'overview', label: 'Overview', icon: LayoutDashboard },
       { id: 'assistant', label: 'AI Assistant', icon: MessageSquare },
       { id: 'terminal', label: 'Terminal', icon: Terminal },
-      { id: 'global', label: 'Global Operations', icon: Orbit },
     ],
   },
   {
@@ -144,262 +141,6 @@ const navigation = [
     ],
   },
 ]
-
-const initialServerAssets = []
-
-const getLoadBand = latency => {
-  const value = Number(latency)
-
-  if (value >= 500) return { label: 'SLOW', color: 0xff4d5d, css: '#ff4d5d' }
-  if (value >= 200) return { label: 'MEDIUM', color: 0xffa84a, css: '#ffa84a' }
-  return { label: 'FAST', color: 0xffdc66, css: '#ffdc66' }
-}
-
-const latLonToVector = (lat, lon, radius = 2.03) => {
-  const phi = (90 - lat) * (Math.PI / 180)
-  const theta = (lon + 180) * (Math.PI / 180)
-
-  return new THREE.Vector3(
-    -radius * Math.sin(phi) * Math.cos(theta),
-    radius * Math.cos(phi),
-    radius * Math.sin(phi) * Math.sin(theta),
-  )
-}
-
-function GlobalSphere({ assets, selectedAsset, onSelectAsset, globeZoom }) {
-  const canvasRef = useRef(null)
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-
-    if (!canvas) return
-
-    const scene = new THREE.Scene()
-    const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100)
-    camera.position.set(0, 0, 6.2 / globeZoom)
-
-    const renderer = new THREE.WebGLRenderer({
-      canvas,
-      alpha: true,
-      antialias: true,
-    })
-
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-
-    const globe = new THREE.Group()
-    scene.add(globe)
-
-    const globeGeometry = new THREE.SphereGeometry(2, 64, 64)
-    const globeMaterial = new THREE.MeshBasicMaterial({
-      color: 0x183529,
-      transparent: true,
-      opacity: 0.46,
-    })
-
-    globe.add(new THREE.Mesh(globeGeometry, globeMaterial))
-
-    const textureLoader = new THREE.TextureLoader()
-    textureLoader.load(
-      'https://threejs.org/examples/textures/planets/earth_atmos_2048.jpg',
-      texture => {
-        globeMaterial.opacity = 0.92
-        globeMaterial.color.set(0xffffff)
-        globeMaterial.map = texture
-        globeMaterial.needsUpdate = true
-      },
-      undefined,
-      () => {
-        globeMaterial.opacity = 0.46
-        globeMaterial.color.set(0x183529)
-        globeMaterial.needsUpdate = true
-      },
-    )
-
-    const wireGeometry = new THREE.SphereGeometry(2.025, 24, 16)
-    const wireMaterial = new THREE.MeshBasicMaterial({
-      color: 0x56dba0,
-      transparent: true,
-      opacity: 0.12,
-      wireframe: true,
-    })
-
-    globe.add(new THREE.Mesh(wireGeometry, wireMaterial))
-
-    const markerPositions = []
-
-    assets.forEach(asset => {
-      if (!Number.isFinite(asset.lat) || !Number.isFinite(asset.lon)) return
-
-      const position = latLonToVector(asset.lat, asset.lon)
-      markerPositions.push(position)
-
-      const loadBand = getLoadBand(asset.load ?? 25)
-      const markerGeometry = new THREE.SphereGeometry(asset.status === 'active' ? 0.058 : 0.04, 12, 12)
-      const markerMaterial = new THREE.MeshBasicMaterial({
-        color: loadBand.color,
-      })
-
-      const marker = new THREE.Mesh(markerGeometry, markerMaterial)
-      marker.position.copy(position)
-      marker.userData.assetId = asset.id
-      globe.add(marker)
-
-      const haloGeometry = new THREE.RingGeometry(0.07, 0.13, 24)
-      const haloMaterial = new THREE.MeshBasicMaterial({
-        color: loadBand.color,
-        transparent: true,
-        opacity: 0.42,
-        side: THREE.DoubleSide,
-      })
-
-      const halo = new THREE.Mesh(haloGeometry, haloMaterial)
-      halo.position.copy(position)
-      halo.lookAt(camera.position)
-      globe.add(halo)
-    })
-
-    const markerGeometry = new THREE.BufferGeometry().setFromPoints(markerPositions)
-    const markerCloud = new THREE.Points(markerGeometry, new THREE.PointsMaterial({
-      color: 0x74ffc1,
-      size: 0.025,
-      transparent: true,
-      opacity: 0.8,
-    }))
-    globe.add(markerCloud)
-
-    const raycaster = new THREE.Raycaster()
-    const pointer = new THREE.Vector2()
-
-    const handlePointer = event => {
-      const rect = canvas.getBoundingClientRect()
-      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
-      pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
-      raycaster.setFromCamera(pointer, camera)
-
-      const hits = raycaster.intersectObjects(globe.children)
-      const marker = hits.find(hit => hit.object.userData.assetId)
-
-      if (marker) onSelectAsset(marker.object.userData.assetId)
-    }
-
-    canvas.addEventListener('click', handlePointer)
-
-    let frameId
-    let dragging = false
-    let pointerInside = false
-    let lastPointerX = 0
-    let lastPointerY = 0
-    let lastInteraction = 0
-
-    const handlePointerEnter = () => {
-      pointerInside = true
-      lastInteraction = performance.now()
-    }
-
-    const handlePointerLeave = () => {
-      pointerInside = false
-      dragging = false
-      canvas.style.cursor = 'grab'
-      lastInteraction = performance.now()
-    }
-
-    const handlePointerDown = event => {
-      dragging = true
-      pointerInside = true
-      lastPointerX = event.clientX
-      lastPointerY = event.clientY
-      lastInteraction = performance.now()
-      canvas.setPointerCapture(event.pointerId)
-      canvas.style.cursor = 'grabbing'
-    }
-
-    const handlePointerMove = event => {
-      lastInteraction = performance.now()
-
-      if (!dragging) {
-        canvas.style.cursor = 'grab'
-        return
-      }
-
-      const deltaX = event.clientX - lastPointerX
-      const deltaY = event.clientY - lastPointerY
-
-      globe.rotation.y += deltaX * 0.006
-      globe.rotation.x += deltaY * 0.004
-      globe.rotation.x = Math.max(-1.05, Math.min(1.05, globe.rotation.x))
-
-      lastPointerX = event.clientX
-      lastPointerY = event.clientY
-    }
-
-    const handlePointerUp = event => {
-      dragging = false
-      canvas.style.cursor = 'grab'
-      lastInteraction = performance.now()
-
-      if (canvas.hasPointerCapture(event.pointerId)) {
-        canvas.releasePointerCapture(event.pointerId)
-      }
-    }
-
-    canvas.addEventListener('pointerenter', handlePointerEnter)
-    canvas.addEventListener('pointerleave', handlePointerLeave)
-    canvas.addEventListener('pointerdown', handlePointerDown)
-    canvas.addEventListener('pointermove', handlePointerMove)
-    canvas.addEventListener('pointerup', handlePointerUp)
-    canvas.style.cursor = 'grab'
-
-    const resize = () => {
-      const rect = canvas.getBoundingClientRect()
-
-      if (!rect.width || !rect.height) return
-
-      renderer.setSize(rect.width, rect.height, false)
-      camera.aspect = rect.width / rect.height
-      camera.updateProjectionMatrix()
-    }
-
-    const observer = new ResizeObserver(resize)
-    observer.observe(canvas)
-    resize()
-
-    const animate = () => {
-      const now = performance.now()
-
-      if (!pointerInside || (!dragging && now - lastInteraction > 1500)) {
-        globe.rotation.y += 0.0015
-      }
-
-      markerCloud.rotation.y += 0.0002
-      renderer.render(scene, camera)
-      frameId = window.requestAnimationFrame(animate)
-    }
-
-    animate()
-
-    return () => {
-      window.cancelAnimationFrame(frameId)
-      observer.disconnect()
-      canvas.removeEventListener('click', handlePointer)
-      canvas.removeEventListener('pointerenter', handlePointerEnter)
-      canvas.removeEventListener('pointerleave', handlePointerLeave)
-      canvas.removeEventListener('pointerdown', handlePointerDown)
-      canvas.removeEventListener('pointermove', handlePointerMove)
-      canvas.removeEventListener('pointerup', handlePointerUp)
-      renderer.dispose()
-    }
-  }, [assets, onSelectAsset, globeZoom])
-
-  useEffect(() => {
-    const sceneCanvas = canvasRef.current
-
-    if (sceneCanvas) {
-      sceneCanvas.style.setProperty('--selected', selectedAsset || '')
-    }
-  }, [selectedAsset])
-
-  return <canvas ref={canvasRef} className="global-sphere-canvas" />
-}
 
 const prompts = [
   {
@@ -446,33 +187,6 @@ function App() {
   const [knowledgeStatus, setKnowledgeStatus] = useState(null)
   const [knowledgeLoading, setKnowledgeLoading] = useState(false)
   const [knowledgeError, setKnowledgeError] = useState('')
-  const [serverAssets, setServerAssets] = useState(() => {
-    try {
-      const saved = localStorage.getItem(GLOBAL_ASSETS_KEY)
-
-      if (saved) {
-        const parsed = JSON.parse(saved)
-
-        if (Array.isArray(parsed)) return parsed
-      }
-    } catch (error) {
-      console.error('Failed to restore global assets:', error)
-    }
-
-    return initialServerAssets
-  })
-  const [selectedAssetId, setSelectedAssetId] = useState(null)
-  const [globeZoom, setGlobeZoom] = useState(1)
-  const serverAssetsRef = useRef(serverAssets)
-  const [lastGlobalRefresh, setLastGlobalRefresh] = useState(null)
-  const [globalCountry, setGlobalCountry] = useState('United States')
-  const [globalCompany, setGlobalCompany] = useState('')
-  const [globalSearchLoading, setGlobalSearchLoading] = useState(false)
-  const [globalSearchError, setGlobalSearchError] = useState('')
-  const [censysPat, setCensysPat] = useState('')
-  const [providerSaving, setProviderSaving] = useState(false)
-  const [providerMessage, setProviderMessage] = useState('')
-  const [globalProvider, setGlobalProvider] = useState('not configured')
   const [terminalCommand, setTerminalCommand] = useState('')
   const [terminalAuthorised, setTerminalAuthorised] = useState(false)
   const [adminAuthorizationAt, setAdminAuthorizationAt] = useState(null)
@@ -634,55 +348,6 @@ function App() {
     { type: 'system', output: 'JUSTICE-GPT PowerShell console ready.' },
   ])
 
-  useEffect(() => {
-    serverAssetsRef.current = serverAssets
-
-    try {
-      localStorage.setItem(GLOBAL_ASSETS_KEY, JSON.stringify(serverAssets))
-    } catch (error) {
-      console.error('Failed to save global assets:', error)
-    }
-  }, [serverAssets])
-
-  useEffect(() => {
-    let cancelled = false
-
-    const refreshAssets = async () => {
-      const assetSnapshot = serverAssetsRef.current.map(asset => ({ ...asset }))
-      const refreshed = await Promise.all(assetSnapshot.map(async asset => {
-        if (!asset.name || asset.source !== 'public_lookup') return asset
-
-        try {
-          const response = await apiFetch(`${API_BASE}/api/v1/global/assets`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ target: asset.name, authorised: true }),
-          })
-
-          if (!response.ok) return asset
-
-          const data = await response.json()
-          return data.asset || asset
-        } catch {
-          return asset
-        }
-      }))
-
-      if (!cancelled) {
-        setServerAssets(refreshed)
-        setLastGlobalRefresh(new Date())
-      }
-    }
-
-    refreshAssets()
-    const interval = window.setInterval(refreshAssets, 30000)
-
-    return () => {
-      cancelled = true
-      window.clearInterval(interval)
-    }
-  }, [])
-
   // Current conversation and its messages.
   const conversations = conversationData.conversations
 
@@ -692,6 +357,14 @@ function App() {
   )
 
   const messages = activeConversation?.messages || []
+
+  useEffect(() => {
+    try {
+      localStorage.removeItem('justice-gpt-global-assets')
+    } catch {
+      // Browser storage may be unavailable; the inventory feature is removed regardless.
+    }
+  }, [])
 
   // Persist all conversations automatically.
   useEffect(() => {
@@ -836,83 +509,6 @@ function App() {
     } finally {
       setTerminalLoading(false)
       setTerminalCommand('')
-    }
-  }
-
-  const saveCensysProvider = async (event) => {
-    event.preventDefault()
-    setProviderSaving(true)
-    setProviderMessage('')
-
-    try {
-      const response = await apiFetch(`${API_BASE}/api/v1/settings/provider`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider: 'censys',
-          censys_api_id: '',
-          censys_api_secret: '',
-          censys_pat: censysPat,
-          shodan_api_key: '',
-        }),
-      })
-
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(formatApiDetail(data?.detail) || 'Provider configuration failed.')
-      }
-
-      setProviderMessage(data.message)
-      setCensysPat('')
-      setGlobalProvider(data.configured ? 'censys' : 'not configured')
-    } catch (err) {
-      setProviderMessage(err.message)
-    } finally {
-      setProviderSaving(false)
-    }
-  }
-
-  const searchGlobalAssets = async (event) => {
-    event?.preventDefault()
-    setGlobalSearchLoading(true)
-    setGlobalSearchError('')
-
-    try {
-      const response = await apiFetch(`${API_BASE}/api/v1/global/search`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          country: globalCountry,
-          company: globalCompany,
-          limit: 100,
-          authorised: true,
-        }),
-      })
-
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(formatApiDetail(data?.detail) || 'Global server search failed.')
-      }
-
-      setGlobalProvider(data.provider)
-      setServerAssets(prev => {
-        const byId = new Map(prev.map(asset => [asset.id, asset]))
-
-        for (const asset of data.assets || []) {
-          if (asset.lat != null && asset.lon != null) {
-            byId.set(asset.id, asset)
-          }
-        }
-
-        return [...byId.values()]
-      })
-      setLastGlobalRefresh(new Date())
-    } catch (err) {
-      setGlobalSearchError(err.message)
-    } finally {
-      setGlobalSearchLoading(false)
     }
   }
 
@@ -1130,23 +726,6 @@ function App() {
 
           if (action.type === 'reconnaissance') {
             return `**Reconnaissance complete** — \`${action.target}\` resolved to ${action.public_addresses?.join(', ') || 'no public addresses'}.`
-          }
-
-          if (action.type === 'global_asset' && action.asset) {
-            setServerAssets(prev => {
-              const exists = prev.some(asset => asset.id === action.asset.id)
-
-              if (exists) {
-                return prev.map(asset => asset.id === action.asset.id ? action.asset : asset)
-              }
-
-              return [...prev, action.asset]
-            })
-
-            setSelectedAssetId(action.asset.id)
-            setActive('global')
-
-            return `**Global asset mapped** — \`${action.asset.name}\` (${action.asset.ip}) in ${action.asset.region}.`
           }
 
           if (action.type === 'bug_bounty_plan') {
@@ -2246,28 +1825,6 @@ function App() {
                 <div><span>Knowledge index</span><strong>Persistent ChromaDB</strong></div>
                 <div><span>Security mode</span><strong>Authorization-required</strong></div>
 
-                <form className="provider-settings-form" onSubmit={saveCensysProvider}>
-                  <div className="provider-heading">
-                    <span>CENSYS GLOBAL CENSUS</span>
-                    <strong>{providerMessage || 'Credentials required'}</strong>
-                  </div>
-
-                  <label>
-                    <span>Censys Personal Access Token</span>
-                    <input
-                      type="password"
-                      value={censysPat}
-                      onChange={event => setCensysPat(event.target.value)}
-                      placeholder="Enter censys_... Personal Access Token"
-                      autoComplete="new-password"
-                    />
-                  </label>
-
-                  <button className="primary-button" type="submit" disabled={providerSaving || !censysPat.trim()}>
-                    <ShieldCheck size={16} />
-                    {providerSaving ? 'Saving...' : 'Save Censys credentials'}
-                  </button>
-                </form>
               </div>
             </section>
 
@@ -2282,154 +1839,6 @@ function App() {
                 <p><strong>Reconnaissance:</strong> Passive DNS resolution only, for publicly addressable authorized targets.</p>
                 <p><strong>Vulnerability Analysis:</strong> Evidence-based defensive triage and remediation planning.</p>
                 <p><strong>Knowledge Base:</strong> Inspect the existing persistent RAG collection without changing its data.</p>
-              </div>
-            </section>
-
-          ) : active === 'global' ? (
-
-            <section className="global-view">
-              <div className="global-heading">
-                <div>
-                  <div className="eyebrow"><span className="pulse-dot" />GLOBAL OPERATIONS</div>
-                  <h1>Infrastructure<span>.</span></h1>
-                  <p className="view-subtitle">Authorized asset visibility across regions, endpoints and live system state.</p>
-                </div>
-
-                <div className="global-stats">
-                  <div><span>ASSETS</span><strong>{serverAssets.length}</strong></div>
-                  <div><span>ACTIVE</span><strong>{serverAssets.filter(asset => asset.status === 'active').length}</strong></div>
-                  <div><span>REGIONS</span><strong>{new Set(serverAssets.map(asset => asset.region)).size}</strong></div>
-                </div>
-              </div>
-
-              <form className="global-search-bar" onSubmit={searchGlobalAssets}>
-                <div>
-                  <span>PASSIVE WORLDWIDE CENSUS</span>
-                  <strong>{globalProvider}</strong>
-                </div>
-
-                <div className="global-search-fields">
-                  <label>
-                    <span>COUNTRY</span>
-                    <input
-                      value={globalCountry}
-                      onChange={event => setGlobalCountry(event.target.value)}
-                      placeholder="United States"
-                      disabled={globalSearchLoading}
-                    />
-                  </label>
-
-                  <label>
-                    <span>COMPANY / WEBSITE</span>
-                    <input
-                      value={globalCompany}
-                      onChange={event => setGlobalCompany(event.target.value)}
-                      placeholder="Example Corp or example.com"
-                      disabled={globalSearchLoading}
-                    />
-                  </label>
-                </div>
-
-                <button className="primary-button" type="submit" disabled={globalSearchLoading || !globalCountry.trim() || !globalCompany.trim()}>
-                  <Radar size={16} />
-                  {globalSearchLoading ? 'Searching...' : 'Search live servers'}
-                </button>
-              </form>
-
-              {globalSearchError && (
-                <div className="error-banner"><ShieldAlert size={17} />{globalSearchError}</div>
-              )}
-
-              <div className="global-grid">
-                <div className="globe-panel">
-                  <div className="globe-scanline" />
-                  <GlobalSphere
-                    assets={serverAssets}
-                    selectedAsset={selectedAssetId}
-                    onSelectAsset={setSelectedAssetId}
-                    globeZoom={globeZoom}
-                  />
-
-                  <div className="globe-controls">
-                    <button type="button" onClick={() => setGlobeZoom(value => Math.min(value + 0.2, 2))} aria-label="Zoom in"><Crosshair size={16} /></button>
-                    <button type="button" onClick={() => setGlobeZoom(value => Math.max(value - 0.2, 0.6))} aria-label="Zoom out"><Orbit size={16} /></button>
-                  </div>
-
-                  <div className="globe-status">
-                    <Radar size={15} />
-                    <span>GLOBAL SENSOR NETWORK</span>
-                    <strong>{globeZoom.toFixed(1)}x</strong>
-                    {lastGlobalRefresh && (
-                      <small>REFRESHED {lastGlobalRefresh.toLocaleTimeString()}</small>
-                    )}
-                  </div>
-
-                  <div className="globe-load-legend">
-                    <span><i className="busy" />Slow</span>
-                    <span><i className="medium" />Medium</span>
-                    <span><i className="light" />Fast</span>
-                    <small>Measured TCP latency</small>
-                  </div>
-                </div>
-
-                <aside className="asset-panel">
-                  <div className="asset-panel-heading">
-                    <div>
-                      <span>AUTHORIZED ASSETS</span>
-                      <strong>Server inventory</strong>
-                    </div>
-                    <Radio size={17} />
-                  </div>
-
-                  <div className="asset-list">
-                    {serverAssets.map(asset => (
-                      <button
-                        type="button"
-                        key={asset.id}
-                        className={`asset-row ${selectedAssetId === asset.id ? 'active' : ''}`}
-                        onClick={() => setSelectedAssetId(asset.id)}
-                      >
-                        <span
-                          className="asset-status"
-                          style={{
-                            background: getLoadBand(asset.load ?? 25).css,
-                            boxShadow: `0 0 9px ${getLoadBand(asset.load ?? 25).css}88`,
-                          }}
-                        />
-                        <div>
-                          <strong>{asset.name}</strong>
-                          <small>{asset.ip} · {asset.region}</small>
-                        </div>
-                        <MapPin size={14} />
-                      </button>
-                    ))}
-                  </div>
-
-                  {(() => {
-                    const selected = serverAssets.find(asset => asset.id === selectedAssetId)
-
-                    if (!selected) return null
-
-                    return (
-                      <div className="asset-detail">
-                        <span>SELECTED NODE</span>
-                        <strong>{selected.name}</strong>
-                        <div><span>IP</span><b>{selected.ip}</b></div>
-                        <div><span>STATE</span><b className={selected.status}>{selected.status}</b></div>
-                        <div><span>REGION</span><b>{selected.region}</b></div>
-                        <div>
-                          <span>LATENCY</span>
-                          <b style={{ color: getLoadBand(selected.latency_ms ?? selected.load ?? 250).css }}>
-                            {selected.latency_ms == null
-                              ? 'NOT REACHABLE'
-                              : `${getLoadBand(selected.latency_ms).label} · ${selected.latency_ms} ms`}
-                          </b>
-                        </div>
-                        <div><span>SOURCE</span><b>{selected.source === 'public_lookup' ? 'DNS + geolocation + TCP' : 'Public lookup'}</b></div>
-                      </div>
-                    )
-                  })()}
-                </aside>
               </div>
             </section>
 

@@ -61,27 +61,6 @@ Backend: `http://localhost:8000`
 .\venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-## Live global server census
-
-Global server search is passive and requires credentials for Censys or Shodan:
-
-```dotenv
-GLOBAL_ASSET_PROVIDER=censys
-CENSYS_API_ID=replace-with-censys-id
-CENSYS_API_SECRET=replace-with-censys-secret
-GLOBAL_ASSET_LIMIT=100
-```
-
-Or:
-
-```dotenv
-GLOBAL_ASSET_PROVIDER=shodan
-SHODAN_API_KEY=replace-with-shodan-key
-GLOBAL_ASSET_LIMIT=100
-```
-
-The Global Operations search displays provider-returned public hosts with location metadata. It does not claim to enumerate every server on the Internet, perform an unrestricted world scan, or provide server load or traffic measurements.
-
 ## Security boundary
 
 JUSTICE-GPT is intended for authorized cybersecurity work. Passive reconnaissance is limited to public targets and performs DNS resolution only. The API token is an administrator credential: keep it private and share it only with trusted operators. The dashboard terminal accepts arbitrary PowerShell commands after API authentication and authorization confirmation; the hosted Linux image does not include PowerShell, so terminal commands are unavailable there. Set `JUSTICE_API_TOKEN` and the model credentials as private Render environment variables before deploying the blueprint.

@@ -26,14 +26,6 @@ services:
         sync: false
       - key: EMBEDDING_API_KEY
         sync: false
-      - key: CENSYS_API_ID
-        sync: false
-      - key: CENSYS_API_SECRET
-        sync: false
-      - key: CENSYS_PAT
-        sync: false
-      - key: GLOBAL_ASSET_PROVIDER
-        value: censys
       - key: CHROMA_PATH
         value: /app/data/chroma
       - key: RAG_COLLECTION_NAME
