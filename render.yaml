@@ -22,6 +22,12 @@ services:
         sync: false
       - key: EMBEDDING_MODEL
         sync: false
+      - key: EMBEDDING_API_KEY
+        sync: false
+      - key: CENSYS_API_ID
+        sync: false
+      - key: CENSYS_API_SECRET
+        sync: false
       - key: CENSYS_PAT
         sync: false
       - key: GLOBAL_ASSET_PROVIDER
