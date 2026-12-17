@@ -1,0 +1,5 @@
+window.__JUSTICE_CONFIG__ = {
+  apiBase: "${VITE_API_BASE}",
+  supabaseUrl: "${VITE_SUPABASE_URL}",
+  supabaseAnonKey: "${VITE_SUPABASE_ANON_KEY}"
+}

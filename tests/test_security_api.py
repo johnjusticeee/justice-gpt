@@ -1,3 +1,4 @@
+import os
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -7,14 +8,64 @@ from backend.app.main import app
 
 
 class SecurityAPITests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.client = TestClient(app)
+    def setUp(self):
+        self.environment = patch.dict(os.environ, {
+            "SUPABASE_URL": "https://example.supabase.co",
+            "SUPABASE_ANON_KEY": "test-anon-key",
+            "SUPABASE_ALLOWED_USER_IDS": "test-user",
+        })
+        self.environment.start()
+        self.auth_patcher = patch(
+            "backend.app.main.get_supabase_user",
+            new_callable=AsyncMock,
+            return_value={"id": "test-user", "email": "operator@example.com"},
+        )
+        self.auth_patcher.start()
+        self.client = TestClient(
+            app,
+            headers={"Authorization": "Bearer test-session"},
+        )
+
+    def tearDown(self):
+        self.client.close()
+        self.auth_patcher.stop()
+        self.environment.stop()
 
     def test_health_is_available(self):
         response = self.client.get("/health")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "healthy")
+
+    def test_api_rejects_missing_bearer_session(self):
+        response = self.client.get(
+            "/api/v1/auth/session",
+            headers={"Authorization": ""},
+        )
+        self.assertEqual(response.status_code, 401)
+
+    def test_api_rejects_unapproved_user(self):
+        self.auth_patcher.stop()
+        with patch(
+            "backend.app.main.get_supabase_user",
+            new_callable=AsyncMock,
+            return_value={"id": "unapproved-user"},
+        ):
+            response = self.client.get("/api/v1/auth/session")
+        self.assertEqual(response.status_code, 403)
+
+    def test_api_reports_missing_auth_configuration(self):
+        with patch.dict(os.environ, {
+            "SUPABASE_URL": "",
+            "SUPABASE_ANON_KEY": "",
+            "SUPABASE_ALLOWED_USER_IDS": "",
+        }):
+            response = self.client.get("/api/v1/auth/session")
+        self.assertEqual(response.status_code, 503)
+
+    def test_api_returns_authenticated_user(self):
+        response = self.client.get("/api/v1/auth/session")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["email"], "operator@example.com")
 
     def test_recon_requires_authorisation(self):
         response = self.client.post(

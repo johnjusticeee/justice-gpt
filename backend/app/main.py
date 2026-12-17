@@ -5,12 +5,11 @@ import time
 import ipaddress
 import asyncio
 import os
-import hmac
 from datetime import datetime
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse, FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -40,23 +39,98 @@ app = FastAPI(
 )
 
 
+async def get_supabase_user(access_token: str) -> dict:
+    """Validate a Supabase access token against the configured Auth project."""
+    supabase_url = os.getenv("SUPABASE_URL", "").rstrip("/")
+    anon_key = os.getenv("SUPABASE_ANON_KEY", "")
+    if not supabase_url or not anon_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Supabase authentication is not configured on the backend.",
+        )
+
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.get(
+                f"{supabase_url}/auth/v1/user",
+                headers={
+                    "apikey": anon_key,
+                    "Authorization": f"Bearer {access_token}",
+                },
+            )
+    except httpx.HTTPError as exc:
+        logger.warning("Supabase authentication service is unavailable: %s", exc)
+        raise HTTPException(
+            status_code=503,
+            detail="The authentication service is temporarily unavailable.",
+        ) from exc
+
+    if response.status_code != 200:
+        raise HTTPException(
+            status_code=401,
+            detail="Your sign-in session is invalid or expired. Sign in again.",
+        )
+
+    try:
+        user = response.json()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="The authentication service returned an invalid response.",
+        ) from exc
+
+    if not isinstance(user, dict) or not user.get("id"):
+        raise HTTPException(
+            status_code=503,
+            detail="The authentication service returned an invalid user.",
+        )
+
+    return user
+
+
 @app.middleware("http")
-async def require_api_token(request, call_next):
-    """Protect all API routes with a deployment secret; health stays public."""
+async def require_supabase_access(request: Request, call_next):
+    """Require a Supabase session and an explicitly approved user for API routes."""
     if request.url.path.startswith("/api/"):
-        configured_token = os.getenv("JUSTICE_API_TOKEN", "")
-        supplied_token = request.headers.get("Authorization", "")
-        if not configured_token:
+        allowed_user_ids = {
+            user_id.strip().lower()
+            for user_id in os.getenv("SUPABASE_ALLOWED_USER_IDS", "").split(",")
+            if user_id.strip()
+        }
+        if (
+            not os.getenv("SUPABASE_URL", "").strip()
+            or not os.getenv("SUPABASE_ANON_KEY", "").strip()
+            or not allowed_user_ids
+        ):
             return JSONResponse(
                 status_code=503,
-                content={"detail": "API access is not configured."},
+                content={"detail": "Supabase authentication and approved user IDs must be configured."},
             )
-        expected = f"Bearer {configured_token}"
-        if not hmac.compare_digest(supplied_token, expected):
+
+        authorization = request.headers.get("Authorization", "")
+        scheme, _, access_token = authorization.partition(" ")
+        if scheme.lower() != "bearer" or not access_token.strip():
             return JSONResponse(
                 status_code=401,
-                content={"detail": "A valid API access token is required."},
+                content={"detail": "Sign in to access the workspace."},
             )
+
+        try:
+            user = await get_supabase_user(access_token.strip())
+        except HTTPException as exc:
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={"detail": exc.detail},
+            )
+
+        if str(user["id"]).lower() not in allowed_user_ids:
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Your account is not approved to use this workspace yet."},
+            )
+
+        request.state.authenticated_user = user
+
     return await call_next(request)
 
 
@@ -65,6 +139,7 @@ app.add_middleware(
     allow_origins=[
         "http://localhost:5173",
         "http://127.0.0.1:5173",
+        "https://johnjusticeee.github.io",
         *[
             origin.strip().rstrip("/")
             for origin in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",")
@@ -156,6 +231,15 @@ async def health():
     return {
         "status": "healthy",
         "model_configured": bool(MODEL_API_URL and MODEL_API_KEY),
+    }
+
+
+@app.get("/api/v1/auth/session")
+async def auth_session(request: Request):
+    user = request.state.authenticated_user
+    return {
+        "id": user["id"],
+        "email": user.get("email"),
     }
 
 
@@ -610,7 +694,6 @@ async def capture_bug_bounty_screenshot(request: BugBountyScreenshotRequest):
         "target": target,
         "url": parsed.geturl(),
         "filename": screenshot_path.name,
-        "path": str(screenshot_path),
         "captured_at": datetime.now().astimezone().isoformat(),
         "status": "captured",
     }

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
@@ -8,23 +8,21 @@ import {
   FileSearch, Globe, LayoutDashboard, Menu, MessageSquare,
   Plus, Search, Settings, Shield, ShieldAlert, ShieldCheck,
   Sparkles, Terminal, Zap, Database, Lock,
-  Clock, Server, PanelLeftClose, Trash2, Radar, Crosshair, Bug
+  Clock, Server, PanelLeftClose, Trash2, Radar, Crosshair, Bug,
+  LogOut
 } from 'lucide-react'
+import AuthScreen from './AuthScreen.jsx'
+import { authConfigured, getAuthClient } from './auth.js'
 import './App.css'
 
 const STORAGE_KEY = 'justice-gpt-conversations'
 const OLD_STORAGE_KEY = 'justice-gpt-messages'
-const API_BASE = import.meta.env.VITE_API_BASE || ''
-const API_TOKEN_KEY = 'justice-gpt-api-token'
+const runtimeConfig = window.__JUSTICE_CONFIG__ || {}
+const API_BASE = (runtimeConfig.apiBase || import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '')
 
-async function apiFetch(url, options = {}) {
-  let token = localStorage.getItem(API_TOKEN_KEY)
-  if (!token) {
-    token = window.prompt('Enter the JUSTICE-GPT API access token') || ''
-    if (token) localStorage.setItem(API_TOKEN_KEY, token)
-  }
+async function apiFetch(url, options = {}, accessToken) {
   const headers = new Headers(options.headers || {})
-  if (token) headers.set('Authorization', `Bearer ${token}`)
+  if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`)
   return fetch(url, { ...options, headers })
 }
 
@@ -64,9 +62,13 @@ const createConversation = (messages = []) => ({
   updatedAt: new Date().toISOString(),
 })
 
-const createInitialState = () => {
+const conversationStorageKey = userId => `${STORAGE_KEY}:${userId}`
+
+const createInitialState = userId => {
+  const storageKey = conversationStorageKey(userId)
+
   try {
-    const saved = localStorage.getItem(STORAGE_KEY)
+    const saved = localStorage.getItem(storageKey)
 
     if (saved) {
       const parsed = JSON.parse(saved)
@@ -89,14 +91,35 @@ const createInitialState = () => {
       }
     }
 
+    const previousStorage = localStorage.getItem(STORAGE_KEY)
+    if (previousStorage) {
+      const previousState = JSON.parse(previousStorage)
+      if (
+        Array.isArray(previousState.conversations) &&
+        previousState.conversations.length > 0
+      ) {
+        const activeExists = previousState.conversations.some(
+          conversation => conversation.id === previousState.activeConversationId
+        )
+        const migratedState = {
+          conversations: previousState.conversations,
+          activeConversationId: activeExists
+            ? previousState.activeConversationId
+            : previousState.conversations[0].id,
+        }
+        localStorage.setItem(storageKey, JSON.stringify(migratedState))
+        localStorage.removeItem(STORAGE_KEY)
+        return migratedState
+      }
+    }
+
     // Migrate messages from the previous storage system.
-    const oldMessages = JSON.parse(
-      localStorage.getItem(OLD_STORAGE_KEY) || '[]'
-    )
+    const oldMessages = JSON.parse(localStorage.getItem(OLD_STORAGE_KEY) || '[]')
 
     const initialConversation = createConversation(
       Array.isArray(oldMessages) ? oldMessages : []
     )
+    if (Array.isArray(oldMessages)) localStorage.removeItem(OLD_STORAGE_KEY)
 
     return {
       conversations: [initialConversation],
@@ -144,34 +167,57 @@ const navigation = [
 
 const prompts = [
   {
+    icon: FileSearch,
+    title: 'Research a topic',
+    text: 'Explain a complex topic clearly and include a concise list of useful sources to verify.',
+  },
+  {
+    icon: Zap,
+    title: 'Build or debug',
+    text: 'Help me understand a technical problem, find the cause, and work through a practical fix.',
+  },
+  {
     icon: ShieldCheck,
-    title: 'Security assessment',
-    text: 'Create an authorised web application security assessment plan.',
+    title: 'Review security',
+    text: 'Create a defensive security review plan with clear scope, evidence, and remediation steps.',
   },
   {
     icon: Globe,
-    title: 'Reconnaissance',
-    text: 'Explain passive reconnaissance and create a checklist for an authorised target.',
-  },
-  {
-    icon: FileSearch,
-    title: 'Analyse a vulnerability',
-    text: 'Explain CVE severity, CVSS scoring and remediation priorities.',
-  },
-  {
-    icon: ShieldAlert,
-    title: 'Incident evidence',
-    text: 'Create an evidence-preservation and incident-triage plan for an authorized investigation.',
+    title: 'Plan a project',
+    text: 'Turn an idea into milestones, trade-offs, and concrete next actions.',
   },
 ]
 
 function App() {
   const [active, setActive] = useState('assistant')
   const [message, setMessage] = useState('')
-  const [conversationData, setConversationData] = useState(createInitialState)
+  const [conversationData, setConversationData] = useState(() => {
+    const initialConversation = createConversation()
+    return {
+      conversations: [initialConversation],
+      activeConversationId: initialConversation.id,
+    }
+  })
+  const [conversationOwnerId, setConversationOwnerId] = useState(null)
   const [loading, setLoading] = useState(false)
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [sidebarOpen, setSidebarOpen] = useState(
+    () => !window.matchMedia('(max-width: 650px)').matches
+  )
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const searchInputRef = useRef(null)
   const [error, setError] = useState('')
+  const [authSession, setAuthSession] = useState(null)
+  const [authClientState, setAuthClientState] = useState(null)
+  const [authInitializing, setAuthInitializing] = useState(authConfigured)
+  const [authLoading, setAuthLoading] = useState(false)
+  const [authEmail, setAuthEmail] = useState('')
+  const [authPassword, setAuthPassword] = useState('')
+  const [authError, setAuthError] = useState('')
+  const [authNotice, setAuthNotice] = useState('')
+  const [accessStatus, setAccessStatus] = useState('signed-out')
+  const [accessError, setAccessError] = useState('')
+  const [accessCheckRequest, setAccessCheckRequest] = useState(0)
   const [chatAdminAuthorised, setChatAdminAuthorised] = useState(false)
   const [chatScopeConfirmed, setChatScopeConfirmed] = useState(false)
   const [reconTarget, setReconTarget] = useState('')
@@ -192,6 +238,7 @@ function App() {
   const [adminAuthorizationAt, setAdminAuthorizationAt] = useState(null)
   const [terminalLoading, setTerminalLoading] = useState(false)
   const [systemStatus, setSystemStatus] = useState('checking')
+  const [modelConfigured, setModelConfigured] = useState(false)
   const [bountyProgram, setBountyProgram] = useState('')
   const [bountyScope, setBountyScope] = useState('')
   const [bountyExcluded, setBountyExcluded] = useState('')
@@ -200,6 +247,21 @@ function App() {
   const [bountyError, setBountyError] = useState('')
   const [bountyResults, setBountyResults] = useState([])
   const [bountyScreenshotLoading, setBountyScreenshotLoading] = useState(false)
+  const screenshotObjectUrls = useRef(new Set())
+
+  const clearScreenshotObjectUrls = () => {
+    for (const objectUrl of screenshotObjectUrls.current) {
+      URL.revokeObjectURL(objectUrl)
+    }
+    screenshotObjectUrls.current.clear()
+  }
+
+  useEffect(() => () => {
+    for (const objectUrl of screenshotObjectUrls.current) {
+      URL.revokeObjectURL(objectUrl)
+    }
+  }, [])
+
   const captureBountyScreenshot = async result => {
     if (!result?.target) return
 
@@ -216,7 +278,7 @@ function App() {
         throw new Error('Screenshot URL is outside the approved target scope.')
       }
 
-      const response = await apiFetch(`${API_BASE}/api/v1/bug-bounty/screenshot`, {
+      const response = await apiRequest(`${API_BASE}/api/v1/bug-bounty/screenshot`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -232,9 +294,19 @@ function App() {
         throw new Error(data.detail || 'Screenshot capture failed.')
       }
 
+      const imageResponse = await apiRequest(
+        `${API_BASE}/api/v1/screenshots/${encodeURIComponent(data.filename)}`
+      )
+      if (!imageResponse.ok) {
+        const imageError = await imageResponse.json().catch(() => ({}))
+        throw new Error(formatApiDetail(imageError.detail) || 'Screenshot preview could not be loaded.')
+      }
+
+      const previewUrl = URL.createObjectURL(await imageResponse.blob())
+      screenshotObjectUrls.current.add(previewUrl)
       setBountyResults(prev => prev.map(item =>
         item.target === result.target
-          ? { ...item, screenshot: data }
+          ? { ...item, screenshot: { ...data, previewUrl } }
           : item
       ))
     } catch (err) {
@@ -334,7 +406,7 @@ function App() {
     return `<!doctype html>
       <html><head><meta charset="utf-8"><title>Bug Bounty Report</title>
       <style>
-        body{font-family:Arial,sans-serif;color:#172018;max-width:900px;margin:32px auto;padding:24px}h1{font-size:28px}h2{margin-top:28px;border-bottom:1px solid #ccd5cf;padding-bottom:8px}.meta{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:20px 0}.evidence-row{border:1px solid #ccd5cf;padding:14px;margin:10px 0}.evidence-row h3{text-transform:capitalize}.evidence-row div{display:flex;justify-content:space-between}time{display:block;color:#66776c}@media print{body{margin:0;padding:18px}}
+        body{font-family:system-ui,sans-serif;color:#172018;max-width:900px;margin:32px auto;padding:24px}h1{font-size:28px}h2{margin-top:28px;border-bottom:1px solid #ccd5cf;padding-bottom:8px}.meta{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:20px 0}.evidence-row{border:1px solid #ccd5cf;padding:14px;margin:10px 0}.evidence-row h3{text-transform:capitalize}.evidence-row div{display:flex;justify-content:space-between}time{display:block;color:#66776c}@media print{body{margin:0;padding:18px}}
       </style></head><body>
       <h1>${escaped(report.program)}</h1>
       <div class="meta"><div><strong>Generated</strong><br>${escaped(report.generatedAt)}</div><div><strong>Mode</strong><br>${escaped(report.mode)}</div></div>
@@ -347,6 +419,17 @@ function App() {
   const [terminalHistory, setTerminalHistory] = useState([
     { type: 'system', output: 'JUSTICE-GPT PowerShell console ready.' },
   ])
+  const apiRequest = useCallback(
+    async (url, options = {}) => {
+      const response = await apiFetch(url, options, authSession?.access_token)
+      if (response.status === 401 && authClientState) {
+        setAuthError('Your sign-in session expired. Sign in again.')
+        await authClientState.auth.signOut()
+      }
+      return response
+    },
+    [authClientState, authSession?.access_token]
+  )
 
   // Current conversation and its messages.
   const conversations = conversationData.conversations
@@ -357,26 +440,173 @@ function App() {
   )
 
   const messages = activeConversation?.messages || []
+  const filteredConversations = conversations.filter(conversation =>
+    String(conversation.title || '').toLowerCase().includes(searchQuery.trim().toLowerCase())
+  )
 
   useEffect(() => {
     try {
       localStorage.removeItem('justice-gpt-global-assets')
+      localStorage.removeItem('justice-gpt-api-token')
     } catch {
-      // Browser storage may be unavailable; the inventory feature is removed regardless.
+      // Browser storage may be unavailable; API calls still do not use the old token.
     }
   }, [])
 
+  useEffect(() => {
+    if (!authConfigured) {
+      setAuthInitializing(false)
+      return undefined
+    }
+
+    let active = true
+    let subscription
+
+    getAuthClient().then(async client => {
+      if (!active) return
+      if (!client) {
+        setAuthInitializing(false)
+        return
+      }
+
+      setAuthClientState(client)
+      const { data: { subscription: authSubscription } } = client.auth.onAuthStateChange(
+        (_event, session) => {
+          if (active) {
+            setAuthSession(session)
+            setAuthInitializing(false)
+            setAuthNotice('')
+          }
+        }
+      )
+      subscription = authSubscription
+
+      try {
+        const { data, error: sessionError } = await client.auth.getSession()
+        if (!active) return
+        if (sessionError) setAuthError(sessionError.message)
+        setAuthSession(data.session)
+        setAuthInitializing(false)
+      } catch (sessionError) {
+        if (!active) return
+        setAuthError(sessionError.message || 'Could not restore your sign-in session.')
+        setAuthInitializing(false)
+      }
+    }).catch(authError => {
+      if (!active) return
+      setAuthError(authError.message || 'Could not initialize secure sign-in.')
+      setAuthInitializing(false)
+    })
+
+    return () => {
+      active = false
+      subscription?.unsubscribe()
+    }
+  }, [])
+
+  useEffect(() => {
+    const userId = authSession?.user.id
+    if (!userId) {
+      setConversationOwnerId(null)
+      return
+    }
+
+    setConversationOwnerId(userId)
+    setConversationData(createInitialState(userId))
+  }, [authSession?.user.id])
+
   // Persist all conversations automatically.
   useEffect(() => {
+    if (
+      !authSession?.user.id ||
+      conversationOwnerId !== authSession.user.id ||
+      authInitializing
+    ) return
+
     try {
       localStorage.setItem(
-        STORAGE_KEY,
+        conversationStorageKey(authSession.user.id),
         JSON.stringify(conversationData)
       )
     } catch (error) {
       console.error('Failed to save conversations:', error)
     }
-  }, [conversationData])
+  }, [authInitializing, authSession?.user.id, conversationData, conversationOwnerId])
+
+  useEffect(() => {
+    if (!authSession?.access_token) {
+      setAccessStatus('signed-out')
+      return undefined
+    }
+
+    let active = true
+    setAccessStatus('checking')
+    setAccessError('')
+
+    const checkAccess = async () => {
+      if (!API_BASE) {
+        setAccessStatus('error')
+        setAccessError('The API URL is not configured for this deployment.')
+        return
+      }
+
+      try {
+        const response = await apiRequest(
+          `${API_BASE}/api/v1/auth/session`
+        )
+        const data = await response.json().catch(() => ({}))
+        if (!active) return
+
+        if (response.ok) {
+          setAccessStatus('allowed')
+        } else if (response.status === 403) {
+          setAccessStatus('pending')
+          setAccessError(formatApiDetail(data.detail))
+        } else {
+          setAccessStatus('error')
+          setAccessError(formatApiDetail(data.detail) || `API returned HTTP ${response.status}.`)
+        }
+      } catch (requestError) {
+        if (!active) return
+        setAccessStatus('error')
+        setAccessError(
+          requestError.message === 'Failed to fetch'
+            ? 'The API could not be reached. Check the API URL and backend status.'
+            : requestError.message
+        )
+      }
+    }
+
+    checkAccess()
+    return () => {
+      active = false
+    }
+  }, [accessCheckRequest, apiRequest, authSession?.access_token])
+
+  useEffect(() => {
+    if (searchOpen) searchInputRef.current?.focus()
+  }, [searchOpen])
+
+  useEffect(() => {
+    const handleKeyboard = event => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setSidebarOpen(true)
+        setSearchOpen(true)
+      }
+
+      if (event.key === 'Escape') {
+        setSearchOpen(false)
+        setSearchQuery('')
+        if (window.matchMedia('(max-width: 650px)').matches) {
+          setSidebarOpen(false)
+        }
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyboard)
+    return () => window.removeEventListener('keydown', handleKeyboard)
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -384,9 +614,16 @@ function App() {
     const checkStatus = async () => {
       try {
         const response = await fetch(`${API_BASE}/health`, { cache: 'no-store' })
-        if (active) setSystemStatus(response.ok ? 'online' : 'degraded')
+        const data = await response.json().catch(() => ({}))
+        if (active) {
+          setSystemStatus(response.ok ? 'online' : 'degraded')
+          setModelConfigured(Boolean(data.model_configured))
+        }
       } catch {
-        if (active) setSystemStatus('offline')
+        if (active) {
+          setSystemStatus('offline')
+          setModelConfigured(false)
+        }
       }
     }
 
@@ -404,7 +641,7 @@ function App() {
     setKnowledgeError('')
 
     try {
-      const response = await apiFetch(`${API_BASE}/api/v1/knowledge/status`)
+      const response = await apiRequest(`${API_BASE}/api/v1/knowledge/status`)
 
       if (!response.ok) {
         throw new Error(`Knowledge status failed: HTTP ${response.status}`)
@@ -447,7 +684,7 @@ function App() {
     setTerminalHistory(prev => [...prev, { type: 'command', output: command }])
 
     try {
-      const response = await apiFetch(`${API_BASE}/api/v1/terminal/stream`, {
+      const response = await apiRequest(`${API_BASE}/api/v1/terminal/stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -519,7 +756,7 @@ function App() {
     setReconResult(null)
 
     try {
-      const response = await apiFetch(`${API_BASE}/api/v1/security/reconnaissance`, {
+      const response = await apiRequest(`${API_BASE}/api/v1/security/reconnaissance`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -549,7 +786,7 @@ function App() {
     setAnalysisResult(null)
 
     try {
-      const response = await apiFetch(`${API_BASE}/api/v1/security/vulnerability-analysis`, {
+      const response = await apiRequest(`${API_BASE}/api/v1/security/vulnerability-analysis`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -619,6 +856,8 @@ function App() {
     setActive('assistant')
     setError('')
     setMessage('')
+    setSearchOpen(false)
+    setSearchQuery('')
   }
 
   // Switch between saved conversations.
@@ -639,6 +878,8 @@ function App() {
     setActive('assistant')
     setError('')
     setMessage('')
+    setSearchOpen(false)
+    setSearchQuery('')
   }
 
   // Delete a conversation.
@@ -694,7 +935,7 @@ function App() {
     setLoading(true)
 
     try {
-      const response = await apiFetch(
+      const response = await apiRequest(
         `${API_BASE}/api/v1/chat`,
         {
           method: 'POST',
@@ -710,9 +951,8 @@ function App() {
       )
 
       if (!response.ok) {
-        throw new Error(
-          `API request failed: HTTP ${response.status}`
-        )
+        const data = await response.json().catch(() => ({}))
+        throw new Error(formatApiDetail(data.detail) || `API request failed: HTTP ${response.status}.`)
       }
 
       const data = await response.json()
@@ -765,7 +1005,7 @@ function App() {
     } catch (err) {
       setError(
         err.message === 'Failed to fetch'
-          ? 'Cannot reach the backend. Check that FastAPI is running on port 8000 and that CORS is configured.'
+          ?           'Cannot reach the backend. Check the API URL and backend status.'
           : err.message
       )
     } finally {
@@ -773,9 +1013,106 @@ function App() {
     }
   }
 
+  const signIn = async () => {
+    if (!authClientState || authLoading) return
+    setAuthLoading(true)
+    setAuthError('')
+    setAuthNotice('')
+
+    try {
+      const { error: signInError } = await authClientState.auth.signInWithPassword({
+        email: authEmail.trim(),
+        password: authPassword,
+      })
+      if (signInError) throw signInError
+    } catch (signInError) {
+      setAuthError(signInError.message || 'Sign-in failed. Check your email and password.')
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
+  const signUp = async () => {
+    if (!authClientState || authLoading) return
+    setAuthLoading(true)
+    setAuthError('')
+    setAuthNotice('')
+
+    try {
+      const { data, error: signUpError } = await authClientState.auth.signUp({
+        email: authEmail.trim(),
+        password: authPassword,
+        options: { emailRedirectTo: window.location.href },
+      })
+      if (signUpError) throw signUpError
+
+      if (!data.session) {
+        setAuthNotice('Account created. Check your email to confirm it, then sign in.')
+      } else {
+        setAuthNotice('Account created. Workspace access is checked next.')
+      }
+    } catch (signUpError) {
+      setAuthError(signUpError.message || 'Account creation failed.')
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
+  const signOut = async () => {
+    if (!authClientState) return
+    setAuthError('')
+    const { error: signOutError } = await authClientState.auth.signOut()
+    if (signOutError) {
+      setAuthError(signOutError.message)
+      setAccessError(signOutError.message)
+      setAccessStatus('error')
+    }
+  }
+
+  const closeSidebarOnMobile = () => {
+    if (window.matchMedia('(max-width: 650px)').matches) {
+      setSidebarOpen(false)
+    }
+  }
+
   const activeLabel = navigation
     .flatMap(group => group.items)
     .find(item => item.id === active)?.label
+  const userEmail = authSession?.user?.email || 'Workspace operator'
+  const userInitials = userEmail.slice(0, 2).toUpperCase()
+
+  if (authInitializing) {
+    return (
+      <AuthScreen
+        accessStatus="checking"
+        authConfigured={authConfigured}
+        authLoading
+      />
+    )
+  }
+
+  if (!authSession || accessStatus !== 'allowed') {
+    return (
+      <AuthScreen
+        accessError={accessError}
+        accessStatus={authSession
+          ? (accessStatus === 'signed-out' ? 'checking' : accessStatus)
+          : 'signed-out'}
+        authConfigured={authConfigured}
+        authError={authError}
+        authLoading={authLoading}
+        authNotice={authNotice}
+        email={authEmail}
+        onEmailChange={setAuthEmail}
+        onRetryAccess={() => setAccessCheckRequest(value => value + 1)}
+        onSignIn={signIn}
+        onSignOut={signOut}
+        onSignUp={signUp}
+        password={authPassword}
+        onPasswordChange={setAuthPassword}
+      />
+    )
+  }
 
   return (
     <div className="app-shell">
@@ -806,21 +1143,47 @@ function App() {
 
           <button
             className="new-chat"
-            onClick={createNewConversation}
+            onClick={() => {
+              createNewConversation()
+              closeSidebarOnMobile()
+            }}
           >
             <Plus size={17} />
             New conversation
-            <span>? K</span>
+            <span>Ctrl K</span>
           </button>
 
           {/* Conversation history */}
           <div className="nav-group conversation-history">
             <div className="nav-heading">
-              YOUR CONVERSATIONS
+              {searchOpen ? (
+                <input
+                  ref={searchInputRef}
+                  className="conversation-search"
+                  type="search"
+                  value={searchQuery}
+                  onChange={event => setSearchQuery(event.target.value)}
+                  placeholder="Search conversations"
+                  aria-label="Search conversations"
+                />
+              ) : (
+                <>
+                  <span>YOUR CONVERSATIONS</span>
+                  <button
+                    className="history-search-button"
+                    type="button"
+                    onClick={() => setSearchOpen(true)}
+                    aria-label="Search conversations"
+                    title="Search conversations"
+                  >
+                    <Search size={14} />
+                  </button>
+                </>
+              )}
             </div>
 
             <div className="conversation-list">
-              {conversations.map(conversation => (
+              {filteredConversations.map(conversation => (
                 <div
                   key={conversation.id}
                   className={`conversation-item ${
@@ -831,9 +1194,10 @@ function App() {
                 >
                   <button
                     className="conversation-select"
-                    onClick={() =>
+                    onClick={() => {
                       switchConversation(conversation.id)
-                    }
+                      closeSidebarOnMobile()
+                    }}
                     title={conversation.title}
                   >
                     <MessageSquare size={15} />
@@ -854,6 +1218,11 @@ function App() {
                   </button>
                 </div>
               ))}
+              {filteredConversations.length === 0 && (
+                <div className="conversation-empty">
+                  {searchQuery ? 'No matching conversations.' : 'Your conversations will appear here.'}
+                </div>
+              )}
             </div>
           </div>
 
@@ -876,6 +1245,7 @@ function App() {
                       onClick={() => {
                         setActive(item.id)
                         if (item.id === 'knowledge') loadKnowledgeStatus()
+                        closeSidebarOnMobile()
                       }}
                     >
                       <Icon size={17} />
@@ -901,8 +1271,8 @@ function App() {
               </div>
 
               <div>
-                <strong>Personal workspace</strong>
-                <small>Local development</small>
+                <strong>Secure workspace</strong>
+                <small>Access approved</small>
               </div>
 
               <ChevronDown size={15} />
@@ -910,7 +1280,10 @@ function App() {
 
             <button
               className="nav-item"
-              onClick={() => setActive('settings')}
+              onClick={() => {
+                setActive('settings')
+                closeSidebarOnMobile()
+              }}
             >
               <Settings size={17} />
               <span>Settings</span>
@@ -918,18 +1291,21 @@ function App() {
 
             <button
               className="nav-item"
-              onClick={() => setActive('help')}
+              onClick={() => {
+                setActive('help')
+                closeSidebarOnMobile()
+              }}
             >
               <CircleHelp size={17} />
               <span>Help & documentation</span>
             </button>
 
             <div className="profile">
-              <div className="avatar">JJ</div>
+              <div className="avatar">{userInitials}</div>
 
               <div>
-                <strong>Administrator</strong>
-                <small>System owner</small>
+                <strong>{userEmail}</strong>
+                <small>Signed in</small>
               </div>
 
               <div className="online-dot" />
@@ -937,6 +1313,15 @@ function App() {
 
           </div>
         </aside>
+      )}
+
+      {sidebarOpen && (
+        <button
+          className="sidebar-backdrop"
+          type="button"
+          onClick={() => setSidebarOpen(false)}
+          aria-label="Close navigation"
+        />
       )}
 
       <main className="main-area">
@@ -980,11 +1365,20 @@ function App() {
                   : 'API OFFLINE'}
             </div>
 
-            <button className="icon-button">
+            <button
+              className="icon-button"
+              type="button"
+              onClick={() => {
+                setSidebarOpen(true)
+                setSearchOpen(true)
+              }}
+              aria-label="Search conversations"
+              title="Search conversations (Ctrl+K)"
+            >
               <Search size={17} />
             </button>
 
-            <div className="top-avatar">JJ</div>
+            <div className="top-avatar" title={userEmail}>{userInitials}</div>
 
           </div>
         </header>
@@ -997,20 +1391,14 @@ function App() {
 
               <div className="assistant-heading">
 
-                <div className="eyebrow">
-                  <span className="pulse-dot" />
-                  CYBER INTELLIGENCE ENGINE
-                </div>
-
                 <h1>
-                  Your security.
+                  Ready to get
                   <br />
-                  <span>Under control.</span>
+                  <span>things done?</span>
                 </h1>
 
                 <p>
-                  An intelligent workspace for cybersecurity
-                  research, analysis and authorised security operations.
+                  Research, write, plan, code, and solve problems with an assistant that adapts to your task.
                 </p>
 
               </div>
@@ -1021,7 +1409,7 @@ function App() {
 
                   <div className="prompt-label">
                     <Sparkles size={15} />
-                    START WITH A TASK
+                    START WITH ANY TASK
                   </div>
 
                   <div className="prompt-grid">
@@ -1187,7 +1575,7 @@ function App() {
                       checked={chatAdminAuthorised}
                       onChange={event => setChatAdminAuthorised(event.target.checked)}
                     />
-                    Admin authorized
+                    Allow suggested actions
                   </label>
 
                   <label>
@@ -1200,7 +1588,7 @@ function App() {
                   </label>
 
                   <span>
-                    Required for chat-triggered operations
+                    Keep scope confirmation on for scoped security tasks
                   </span>
                 </div>
 
@@ -1224,15 +1612,17 @@ function App() {
                         sendMessage()
                       }
                     }}
-                    placeholder="Ask JUSTICE-GPT anything about cybersecurity..."
+                    placeholder="Ask for research, writing, coding, planning, or security help..."
                     rows={2}
+                    maxLength={10000}
+                    aria-label="Message JUSTICE-GPT"
                   />
 
                   <div className="composer-footer">
 
                     <div className="composer-hint">
                       <Lock size={13} />
-                      Use only on systems you are authorised to test
+                      Security actions require your explicit authorization
                     </div>
 
                     <button
@@ -1249,8 +1639,8 @@ function App() {
                 </form>
 
                 <div className="disclaimer">
-                  AI-generated responses may contain inaccuracies.
-                  Verify findings before taking action.
+                  AI can make mistakes. Review important information before acting.
+                  <span> Enter to send · Shift+Enter for a new line</span>
                 </div>
 
               </div>
@@ -1260,11 +1650,6 @@ function App() {
           ) : active === 'overview' ? (
 
             <section className="overview-view">
-
-              <div className="eyebrow">
-                <span className="pulse-dot" />
-                SYSTEM OVERVIEW
-              </div>
 
               <h1>
                 Command centre<span>.</span>
@@ -1283,12 +1668,20 @@ function App() {
                   </div>
 
                   <strong className="metric-value healthy">
-                    Operational
+                    {systemStatus === 'online'
+                      ? 'Connected'
+                      : systemStatus === 'checking'
+                        ? 'Checking…'
+                        : 'Unavailable'}
                   </strong>
 
                   <small>
-                    <span className="online-dot" />
-                    Backend responding
+                    <span className={`online-dot ${systemStatus}`} />
+                    {systemStatus === 'online'
+                      ? 'Backend health check passed'
+                      : systemStatus === 'checking'
+                        ? 'Checking the configured API'
+                        : 'Check the API URL and backend'}
                   </small>
                 </div>
 
@@ -1299,11 +1692,13 @@ function App() {
                   </div>
 
                   <strong className="metric-value">
-                    Connected
+                    {modelConfigured ? 'Ready' : 'Not configured'}
                   </strong>
 
                   <small>
-                    Remote inference configured
+                    {modelConfigured
+                      ? 'Remote inference is configured'
+                      : 'Configure a model provider on the backend'}
                   </small>
                 </div>
 
@@ -1314,11 +1709,11 @@ function App() {
                   </div>
 
                   <strong className="metric-value healthy">
-                    3 modules live
+                    7 workspace modules
                   </strong>
 
                   <small>
-                    Recon, analysis and knowledge
+                    Chat, analysis, knowledge and scoped operations
                   </small>
                 </div>
 
@@ -1372,7 +1767,6 @@ function App() {
           ) : active === 'bug-bounty' ? (
 
             <section className="module-view bug-bounty-view">
-              <div className="eyebrow"><span className="pulse-dot" />AUTHORIZED BUG BOUNTY OPERATIONS</div>
               <h1>Bug bounty<span>.</span></h1>
               <p className="view-subtitle">Run passive, scoped discovery and evidence collection only. The workspace blocks targets outside written program scope.</p>
 
@@ -1382,6 +1776,7 @@ function App() {
                   onSubmit={async event => {
                     event.preventDefault()
                     setBountyError('')
+                    clearScreenshotObjectUrls()
                     setBountyResults([])
 
                     const targets = bountyScope
@@ -1411,7 +1806,7 @@ function App() {
                     for (const target of targets) {
                       const normalized = target.toLowerCase()
                       try {
-                        const response = await apiFetch(`${API_BASE}/api/v1/bug-bounty/run`, {
+                        const response = await apiRequest(`${API_BASE}/api/v1/bug-bounty/run`, {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
                           body: JSON.stringify({
@@ -1573,11 +1968,11 @@ function App() {
                         {result.screenshot?.status === 'captured' && (
                           <div className="bounty-screenshot-preview">
                             <img
-                              src={`${API_BASE}/screenshots/${encodeURIComponent(result.screenshot.filename)}`}
+                              src={result.screenshot.previewUrl}
                               alt={`Screenshot evidence for ${result.target}`}
                             />
                             <a
-                              href={`${API_BASE}/screenshots/${encodeURIComponent(result.screenshot.filename)}`}
+                              href={result.screenshot.previewUrl}
                               target="_blank"
                               rel="noreferrer"
                             >
@@ -1687,7 +2082,6 @@ function App() {
           ) : active === 'recon' ? (
 
             <section className="module-view">
-              <div className="eyebrow"><span className="pulse-dot" />AUTHORIZED RECONNAISSANCE</div>
               <h1>Passive reconnaissance<span>.</span></h1>
               <p className="view-subtitle">Resolve and identify public targets only. This module does not scan ports or execute exploits.</p>
 
@@ -1736,7 +2130,6 @@ function App() {
           ) : active === 'vulnerabilities' ? (
 
             <section className="module-view">
-              <div className="eyebrow"><span className="pulse-dot" />DEFENSIVE ANALYSIS</div>
               <h1>Vulnerability analysis<span>.</span></h1>
               <p className="view-subtitle">Turn evidence into remediation priorities without generating exploit instructions.</p>
 
@@ -1780,7 +2173,6 @@ function App() {
           ) : active === 'knowledge' ? (
 
             <section className="module-view">
-              <div className="eyebrow"><span className="pulse-dot" />RETRIEVAL SYSTEM</div>
               <h1>Knowledge base<span>.</span></h1>
               <p className="view-subtitle">Read-only status for the existing persistent Chroma index.</p>
 
@@ -1816,36 +2208,39 @@ function App() {
           ) : active === 'settings' ? (
 
             <section className="module-view">
-              <div className="eyebrow"><span className="pulse-dot" />CONFIGURATION</div>
               <h1>Settings<span>.</span></h1>
-              <p className="view-subtitle">Local runtime configuration is loaded from the backend environment.</p>
+              <p className="view-subtitle">Your account is protected by Supabase Auth. Provider credentials stay on the backend.</p>
               <div className="module-panel settings-panel">
-                <div><span>Backend</span><strong>127.0.0.1:8001</strong></div>
-                <div><span>Chat storage</span><strong>Browser localStorage</strong></div>
+                <div><span>Signed in as</span><strong>{userEmail}</strong></div>
+                <div><span>API endpoint</span><strong>{API_BASE || 'Not configured'}</strong></div>
+                <div><span>API status</span><strong>{systemStatus === 'online' ? 'Connected' : systemStatus === 'checking' ? 'Checking' : 'Unavailable'}</strong></div>
+                <div><span>AI model</span><strong>{modelConfigured ? 'Configured on backend' : 'Not configured'}</strong></div>
+                <div><span>Chat storage</span><strong>Saved locally in this browser, per account</strong></div>
                 <div><span>Knowledge index</span><strong>Persistent ChromaDB</strong></div>
-                <div><span>Security mode</span><strong>Authorization-required</strong></div>
-
+                <div><span>Security mode</span><strong>Approved accounts only</strong></div>
+                <button className="secondary-button account-signout" type="button" onClick={signOut}>
+                  <LogOut size={15} /> Sign out
+                </button>
               </div>
             </section>
 
           ) : active === 'help' ? (
 
             <section className="module-view">
-              <div className="eyebrow"><span className="pulse-dot" />OPERATOR GUIDE</div>
               <h1>Help<span>.</span></h1>
-              <p className="view-subtitle">JUSTICE-GPT supports defensive cybersecurity research and authorized assessment workflows.</p>
+              <p className="view-subtitle">Use the assistant for research, writing, planning, learning, coding, and defensive security work.</p>
               <div className="module-panel help-panel">
-                <p><strong>AI Assistant:</strong> Ask cybersecurity questions with automatic RAG routing.</p>
+                <p><strong>AI Assistant:</strong> Ask for general help or technical analysis; the backend model is configured by the workspace administrator.</p>
                 <p><strong>Reconnaissance:</strong> Passive DNS resolution only, for publicly addressable authorized targets.</p>
                 <p><strong>Vulnerability Analysis:</strong> Evidence-based defensive triage and remediation planning.</p>
                 <p><strong>Knowledge Base:</strong> Inspect the existing persistent RAG collection without changing its data.</p>
+                <p><strong>Account access:</strong> New accounts require approval before using workspace tools.</p>
               </div>
             </section>
 
           ) : active === 'terminal' ? (
 
             <section className="module-view terminal-view">
-              <div className="eyebrow"><span className="pulse-dot" />LOCAL POWERSHELL CONSOLE</div>
               <h1>Terminal<span>.</span></h1>
               <p className="view-subtitle">Run local PowerShell commands, pipes, scripts and system operations. Commands execute only after administrator authorization is active.</p>
 
@@ -1923,7 +2318,6 @@ function App() {
 
             <section className="placeholder-view">
               <div className="placeholder-icon"><CircleHelp /></div>
-              <div className="eyebrow">JUSTICE-GPT / WORKSPACE</div>
               <h1>Workspace</h1>
               <p>Select an available module from the sidebar.</p>
             </section>
@@ -1935,10 +2329,14 @@ function App() {
         <footer className="statusbar">
 
           <div>
-            <span className="online-dot" />
-            SYSTEM ONLINE
+            <span className={`online-dot ${systemStatus}`} />
+            {systemStatus === 'online'
+              ? 'API CONNECTED'
+              : systemStatus === 'checking'
+                ? 'CHECKING API'
+                : 'API UNAVAILABLE'}
             <span className="status-divider">|</span>
-            DEVELOPMENT ENVIRONMENT
+            AUTHENTICATED WORKSPACE
           </div>
 
           <div>
@@ -1947,7 +2345,7 @@ function App() {
             v0.3.0
             <span className="status-divider">|</span>
             <Clock size={12} />
-            LOCAL INSTANCE
+            PRIVATE SESSION
           </div>
 
         </footer>
