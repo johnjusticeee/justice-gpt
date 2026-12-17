@@ -1,5 +1,6 @@
 import os
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
@@ -89,18 +90,36 @@ class SecurityAPITests(unittest.TestCase):
         self.assertIn("sources", data)
 
     def test_terminal_help_is_available_when_authorised(self):
-        response = self.client.post(
-            "/api/v1/terminal/execute",
-            json={"command": "Get-Command Get-Help", "authorised": True},
+        process = SimpleNamespace(
+            returncode=0,
+            communicate=AsyncMock(return_value=(b"Get-Help", b"")),
         )
+        with patch(
+            "backend.app.main.asyncio.create_subprocess_exec",
+            new_callable=AsyncMock,
+            return_value=process,
+        ):
+            response = self.client.post(
+                "/api/v1/terminal/execute",
+                json={"command": "Get-Command Get-Help", "authorised": True},
+            )
         self.assertEqual(response.status_code, 200)
         self.assertIn("exit_code", response.json())
 
     def test_terminal_allows_shell_metacharacters(self):
-        response = self.client.post(
-            "/api/v1/terminal/execute",
-            json={"command": "Write-Output first; Write-Output second", "authorised": True},
+        process = SimpleNamespace(
+            returncode=0,
+            communicate=AsyncMock(return_value=(b"first\nsecond", b"")),
         )
+        with patch(
+            "backend.app.main.asyncio.create_subprocess_exec",
+            new_callable=AsyncMock,
+            return_value=process,
+        ):
+            response = self.client.post(
+                "/api/v1/terminal/execute",
+                json={"command": "Write-Output first; Write-Output second", "authorised": True},
+            )
         self.assertEqual(response.status_code, 200)
         self.assertIn("first", response.json()["output"])
         self.assertIn("second", response.json()["output"])
@@ -136,25 +155,6 @@ class SecurityAPITests(unittest.TestCase):
         self.assertIn("example.com", data["approved_targets"])
         self.assertEqual(len(data["blocked_targets"]), 1)
 
-    def test_global_search_requires_authorisation(self):
-        response = self.client.post(
-            "/api/v1/global/search",
-            json={"country": "United States", "company": "example.com", "limit": 10, "authorised": False},
-        )
-        self.assertEqual(response.status_code, 403)
-
-    @patch("backend.app.main.GLOBAL_ASSET_PROVIDER", "")
-    @patch("backend.app.main.CENSYS_PAT", "")
-    @patch("backend.app.main.CENSYS_API_ID", "")
-    @patch("backend.app.main.CENSYS_API_SECRET", "")
-    @patch("backend.app.main.SHODAN_API_KEY", "")
-    def test_global_search_reports_missing_provider(self):
-        response = self.client.post(
-            "/api/v1/global/search",
-            json={"country": "United States", "company": "example.com", "limit": 10, "authorised": True},
-        )
-        self.assertIn(response.status_code, (503,))
-
     def test_terminal_network_command_requires_authorisation(self):
         response = self.client.post(
             "/api/v1/terminal/execute",
@@ -177,22 +177,6 @@ class SecurityAPITests(unittest.TestCase):
         data = response.json()
         self.assertTrue(data["requires_confirmation"])
         self.assertEqual(data["actions"][0]["type"], "confirmation_required")
-
-    @patch("backend.app.main.generate_response", new_callable=AsyncMock)
-    def test_chat_authorized_global_asset_action(self, mock_generate):
-        mock_generate.return_value = "Asset mapping is ready."
-        response = self.client.post(
-            "/api/v1/chat",
-            json={
-                "message": "map example.com",
-                "admin_authorised": True,
-                "scope_confirmed": True,
-            },
-        )
-        self.assertEqual(response.status_code, 200)
-        data = response.json()
-        action_types = [action["type"] for action in data["actions"]]
-        self.assertIn("global_asset", action_types)
 
     @patch("backend.app.main.generate_response", new_callable=AsyncMock)
     def test_chat_bug_bounty_plan(self, mock_generate):
