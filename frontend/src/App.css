@@ -26,10 +26,7 @@ button { cursor: pointer; }
   min-height: 100vh;
   background:
     radial-gradient(ellipse at 72% 0%, rgba(72, 229, 154, .08), transparent 28%),
-    linear-gradient(rgba(255,255,255,.012) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255,255,255,.012) 1px, transparent 1px),
     var(--bg);
-  background-size: auto, 32px 32px, 32px 32px, auto;
 }
 
 .sidebar {
@@ -144,12 +141,15 @@ button { cursor: pointer; }
 
 .content { flex: 1; width: 100%; max-width: 1200px; margin: 0 auto; padding: 65px 8%; }
 .assistant-view { max-width: 850px; min-height: calc(100vh - 160px); margin: 0 auto; display: flex; flex-direction: column; }
-.eyebrow { display: flex; align-items: center; gap: 9px; color: var(--green); font: 10px 'DM Mono', monospace; letter-spacing: 1.6px; }
-.pulse-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 12px var(--green); }
 .assistant-heading { padding: 17px 0 34px; }
 .assistant-heading h1, .overview-view h1, .placeholder-view h1 {
   margin: 23px 0 13px; font-size: clamp(39px, 5vw, 57px);
   line-height: 1.08; letter-spacing: -2.8px; font-weight: 700;
+}
+.assistant-heading h1,
+.overview-view h1,
+.placeholder-view h1 {
+  margin-top: 0;
 }
 .assistant-heading h1 span { color: var(--green); }
 .assistant-heading p, .view-subtitle, .placeholder-view p {
@@ -843,6 +843,18 @@ button { cursor: pointer; }
   border-top: 1px solid #1a2b20;
 }
 
+.profile > div:nth-child(2) {
+  min-width: 0;
+  flex: 1;
+}
+
+.profile > div:nth-child(2) strong,
+.profile > div:nth-child(2) small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .avatar {
   width: 35px;
   height: 35px;
@@ -902,5 +914,370 @@ button { cursor: pointer; }
     width: 270px;
     min-width: 270px;
     padding: 20px 15px 14px;
+  }
+}
+
+.sidebar-backdrop {
+  display: none;
+}
+
+.history-search-button {
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: #82958a;
+  background: transparent;
+}
+
+.history-search-button:hover,
+.history-search-button:focus-visible {
+  border-color: #31543d;
+  color: var(--green);
+  background: #14251b;
+}
+
+.conversation-search {
+  width: 100%;
+  min-width: 0;
+  height: 33px;
+  padding: 0 9px;
+  border: 1px solid #31543d;
+  border-radius: 7px;
+  outline: none;
+  color: #e6eee9;
+  background: #09120d;
+  font: 11px 'DM Sans', sans-serif;
+}
+
+.conversation-search:focus {
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px #48e59a18;
+}
+
+.conversation-empty {
+  padding: 9px;
+  color: #7d8f84;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.auth-shell {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 28px 18px;
+  color: #e6eee9;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(72, 229, 154, .10), transparent 42%),
+    #080d0c;
+}
+
+.auth-card {
+  width: min(100%, 430px);
+  padding: 30px;
+  border: 1px solid #243b2c;
+  border-radius: 14px;
+  background: linear-gradient(160deg, #111b15, #0c1310 80%);
+  box-shadow: 0 22px 70px #0007;
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #e6eee9;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: -.3px;
+}
+
+.auth-brand svg {
+  color: var(--green);
+}
+
+.auth-brand span {
+  margin-left: -7px;
+  color: var(--green);
+  font: 700 11px 'DM Mono', monospace;
+}
+
+.auth-heading {
+  margin: 29px 0 25px;
+}
+
+.auth-heading h1,
+.auth-status-card h1 {
+  margin: 0;
+  color: #eef5f0;
+  font-size: 28px;
+  letter-spacing: -.8px;
+}
+
+.auth-heading > p:last-child,
+.auth-status-card > p {
+  margin: 10px 0 0;
+  color: #a4b2a9;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.auth-form {
+  display: grid;
+  gap: 16px;
+}
+
+.auth-form label {
+  display: grid;
+  gap: 8px;
+  color: #c6d3ca;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.auth-form input {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 0 12px;
+  border: 1px solid #2b4033;
+  border-radius: 8px;
+  outline: none;
+  color: #e6eee9;
+  background: #09110d;
+  font: 16px 'DM Sans', sans-serif;
+}
+
+.auth-form input::placeholder {
+  color: #73847a;
+}
+
+.auth-form input:focus {
+  border-color: #58b878;
+  box-shadow: 0 0 0 3px #48e59a18;
+}
+
+.auth-submit,
+.auth-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 0 15px;
+  border: 1px solid #38764f;
+  border-radius: 8px;
+  color: #07120b;
+  background: var(--green);
+  font: 700 12px 'DM Sans', sans-serif;
+  transition: background .18s ease, border-color .18s ease, transform .18s ease;
+}
+
+.auth-submit:hover:not(:disabled) {
+  background: #8af3b8;
+  transform: translateY(-1px);
+}
+
+.auth-submit:disabled,
+.auth-mode-toggle:disabled {
+  opacity: .72;
+  cursor: not-allowed;
+}
+
+.auth-mode-toggle {
+  display: block;
+  margin: 17px auto 0;
+  padding: 7px 10px;
+  border: 0;
+  color: #9dc9aa;
+  background: transparent;
+  font: 11px 'DM Sans', sans-serif;
+}
+
+.auth-mode-toggle:hover:not(:disabled) {
+  color: #d3efdc;
+  text-decoration: underline;
+}
+
+.auth-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 0 0 17px;
+  padding: 11px 12px;
+  border: 1px solid #594d2d;
+  border-radius: 8px;
+  color: #e5d89d;
+  background: #211e12;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.auth-message svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.auth-message.error {
+  border-color: #67372d;
+  color: #ffc0b3;
+  background: #321c19;
+}
+
+.auth-message.success {
+  border-color: #315943;
+  color: #a9e3bc;
+  background: #102218;
+}
+
+.auth-security-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid #203329;
+  color: #91a197;
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.auth-security-note svg {
+  flex: 0 0 auto;
+  color: #7fc99a;
+}
+
+.auth-status-card {
+  text-align: center;
+}
+
+.auth-status-card .auth-brand {
+  justify-content: center;
+  margin-bottom: 36px;
+}
+
+.auth-status-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 18px;
+  border: 1px solid #31543d;
+  border-radius: 14px;
+  color: var(--green);
+  background: #14271b;
+}
+
+.auth-status-icon.pending {
+  border-color: #594d2d;
+  color: #e5d89d;
+  background: #211e12;
+}
+
+.auth-status-icon.failed {
+  border-color: #67372d;
+  color: #ffc0b3;
+  background: #321c19;
+}
+
+.auth-status-icon.spinning,
+.spinning {
+  animation: spin .9s linear infinite;
+}
+
+.auth-status-actions {
+  display: flex;
+  justify-content: center;
+  gap: 9px;
+  margin-top: 23px;
+}
+
+.auth-secondary {
+  border-color: #345844;
+  color: #c4d6ca;
+  background: #132019;
+}
+
+.auth-secondary:hover {
+  border-color: #62c38d;
+  background: #17281d;
+}
+
+.auth-card :focus-visible,
+.topbar button:focus-visible,
+.composer button:focus-visible,
+.module-view button:focus-visible,
+.conversation-history button:focus-visible {
+  outline: 2px solid #7cf0ad;
+  outline-offset: 3px;
+}
+
+.account-signout {
+  justify-self: start;
+  padding: 0 12px;
+}
+
+.online-dot.offline,
+.online-dot.degraded {
+  background: #f06f64;
+  box-shadow: 0 0 8px #f06f6488;
+}
+
+.online-dot.checking {
+  background: #d8ca86;
+  box-shadow: 0 0 8px #d8ca8688;
+}
+
+.disclaimer span {
+  display: block;
+  margin-top: 4px;
+  color: #809187;
+}
+
+@media (max-width: 650px) {
+  .sidebar-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 9;
+    display: block;
+    border: 0;
+    background: rgba(0, 0, 0, .62);
+  }
+
+  .sidebar {
+    z-index: 10;
+  }
+
+  .auth-card {
+    padding: 24px 20px;
+  }
+
+  .auth-status-actions {
+    flex-direction: column;
+  }
+
+  .auth-status-actions > button {
+    width: 100%;
+  }
+
+  .module-panel input,
+  .module-panel textarea,
+  .terminal-command input,
+  .composer textarea {
+    font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
   }
 }
